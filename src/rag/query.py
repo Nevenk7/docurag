@@ -6,7 +6,12 @@ from src.rag.embeddings import get_embedding
 
 _client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
-def search_similar_chunks(question: str, top_k: int = 4, rrf_k: int = 60) -> list[dict]:
+def search_similar_chunks(
+    question: str,
+    top_k: int = 4,
+    rrf_k: int = 60,
+    document_id: int | None = None,
+) -> list[dict]:
     """
     Búsqueda híbrida en PostgreSQL: combina similitud semántica (pgvector)
     y búsqueda léxica exacta (tsvector + GIN) fusionadas con RRF.
@@ -22,6 +27,7 @@ def search_similar_chunks(question: str, top_k: int = 4, rrf_k: int = 60) -> lis
                         id,
                         ROW_NUMBER() OVER (ORDER BY embedding <=> %s::vector) AS rank
                     FROM document_chunks
+                    WHERE (%s::int IS NULL OR document_id = %s::int)
                     ORDER BY embedding <=> %s::vector
                     LIMIT 20
                 ),
@@ -33,6 +39,7 @@ def search_similar_chunks(question: str, top_k: int = 4, rrf_k: int = 60) -> lis
                         ) AS rank
                     FROM document_chunks
                     WHERE tsv @@ websearch_to_tsquery('spanish', %s)
+                      AND (%s::int IS NULL OR document_id = %s::int)
                     LIMIT 20
                 ),
                 fused AS (
@@ -62,9 +69,13 @@ def search_similar_chunks(question: str, top_k: int = 4, rrf_k: int = 60) -> lis
                 """,
                 (
                     query_vector,
+                    document_id,
+                    document_id,
                     query_vector,
                     question,
                     question,
+                    document_id,
+                    document_id,
                     rrf_k,
                     rrf_k,
                     query_vector,
@@ -84,14 +95,18 @@ def search_similar_chunks(question: str, top_k: int = 4, rrf_k: int = 60) -> lis
         }
         for r in rows
     ]
-    
-def query_archive(question: str, top_k: int = 4) -> dict:
+
+def query_archive(
+    question: str,
+    top_k: int = 4,
+    document_id: int | None = None,
+) -> dict:
     """Ejecuta el flujo RAG completo y devuelve respuesta + fuentes estructuradas."""
-    chunks = search_similar_chunks(question, top_k=top_k)
+    chunks = search_similar_chunks(question, top_k=top_k, document_id=document_id)
 
     if not chunks:
         return {
-            "answer": "No hay documentos indexados en la base de datos.",
+            "answer": "No hay documentos indexados para el filtro seleccionado.",
             "sources": [],
         }
 
@@ -135,7 +150,11 @@ def ask_archive(question: str, top_k: int = 4) -> None:
     if result["sources"]:
         print("\n=== FUENTES CONSULTADAS (Top-K) ===")
         for ch in result["sources"]:
-            print(f"  - {ch['filename']} (Pág. {ch['page_number']}) | Tipo: {ch['match_type']} | RRF: {ch['rrf_score']:.4f} | Sim: {ch['similarity']:.3f}")
+            print(
+                f"  - {ch['filename']} (Pág. {ch['page_number']}) "
+                f"| Tipo: {ch['match_type']} | RRF: {ch['rrf_score']:.4f} | Sim: {ch['similarity']:.3f}"
+            )
+
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         print('Uso: python -m src.rag.query "Tu pregunta aquí"')
