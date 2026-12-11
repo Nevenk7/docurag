@@ -38,18 +38,20 @@ def search_similar_chunks(question: str, top_k: int = 4) -> list[dict]:
         for r in rows
     ]
 
-def ask_archive(question: str, top_k: int = 4) -> None:
+def query_archive(question: str, top_k: int = 4) -> dict:
+    """Ejecuta el flujo RAG completo y devuelve respuesta + fuentes estructuradas."""
     chunks = search_similar_chunks(question, top_k=top_k)
 
     if not chunks:
-        print("No hay documentos indexados en la base de datos.")
-        return
+        return {
+            "answer": "No hay documentos indexados en la base de datos.",
+            "sources": [],
+        }
 
-    context_blocks = []
-    for i, ch in enumerate(chunks, start=1):
-        context_blocks.append(
-            f"[Fragmento {i} | Archivo: {ch['filename']} | Página: {ch['page_number']}]\n{ch['content']}"
-        )
+    context_blocks = [
+        f"[Fragmento {i} | Archivo: {ch['filename']} | Página: {ch['page_number']}]\n{ch['content']}"
+        for i, ch in enumerate(chunks, start=1)
+    ]
     context_text = "\n\n".join(context_blocks)
 
     prompt = f"""Eres un asistente de investigación documental estricto.
@@ -72,12 +74,21 @@ PREGUNTA:
         contents=prompt,
     )
 
-    print("\n=== RESPUESTA ===")
-    print(response.text.strip())
+    return {
+        "answer": response.text.strip(),
+        "sources": chunks,
+    }
 
-    print("\n=== FUENTES CONSULTADAS (Top-K) ===")
-    for ch in chunks:
-        print(f"  - {ch['filename']} (Pág. {ch['page_number']}) | Similitud: {ch['similarity']:.3f}")
+def ask_archive(question: str, top_k: int = 4) -> None:
+    result = query_archive(question, top_k=top_k)
+
+    print("\n=== RESPUESTA ===")
+    print(result["answer"])
+
+    if result["sources"]:
+        print("\n=== FUENTES CONSULTADAS (Top-K) ===")
+        for ch in result["sources"]:
+            print(f"  - {ch['filename']} (Pág. {ch['page_number']}) | Similitud: {ch['similarity']:.3f}")
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
