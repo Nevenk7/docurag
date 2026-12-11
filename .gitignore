@@ -1,0 +1,11 @@
+# Entorno Python
+.venv/
+__pycache__/
+*.pyc
+
+# Variables de entorno y secretos
+.env
+
+# Documentos de prueba (evita subir PDFs pesados o sensibles)
+data/raw/*
+!data/raw/.gitkeep
