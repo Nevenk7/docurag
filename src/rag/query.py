@@ -6,25 +6,70 @@ from src.rag.embeddings import get_embedding
 
 _client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
-def search_similar_chunks(question: str, top_k: int = 4) -> list[dict]:
-    """Busca los fragmentos más similares en pgvector usando distancia de coseno."""
+def search_similar_chunks(question: str, top_k: int = 4, rrf_k: int = 60) -> list[dict]:
+    """
+    Búsqueda híbrida en PostgreSQL: combina similitud semántica (pgvector)
+    y búsqueda léxica exacta (tsvector + GIN) fusionadas con RRF.
+    """
     query_vector = get_embedding(question, task_type="RETRIEVAL_QUERY")
 
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
+                WITH semantic_search AS (
+                    SELECT
+                        id,
+                        ROW_NUMBER() OVER (ORDER BY embedding <=> %s::vector) AS rank
+                    FROM document_chunks
+                    ORDER BY embedding <=> %s::vector
+                    LIMIT 20
+                ),
+                keyword_search AS (
+                    SELECT
+                        id,
+                        ROW_NUMBER() OVER (
+                            ORDER BY ts_rank_cd(tsv, websearch_to_tsquery('spanish', %s)) DESC
+                        ) AS rank
+                    FROM document_chunks
+                    WHERE tsv @@ websearch_to_tsquery('spanish', %s)
+                    LIMIT 20
+                ),
+                fused AS (
+                    SELECT
+                        COALESCE(s.id, k.id) AS chunk_id,
+                        COALESCE(1.0 / (%s + s.rank), 0.0) + COALESCE(1.0 / (%s + k.rank), 0.0) AS rrf_score,
+                        CASE
+                            WHEN s.id IS NOT NULL AND k.id IS NOT NULL THEN 'híbrido'
+                            WHEN k.id IS NOT NULL THEN 'léxico'
+                            ELSE 'semántico'
+                        END AS match_type
+                    FROM semantic_search s
+                    FULL OUTER JOIN keyword_search k ON s.id = k.id
+                )
                 SELECT
                     d.filename,
                     c.page_number,
                     c.content,
-                    1 - (c.embedding <=> %s::vector) AS similarity
-                FROM document_chunks c
+                    1 - (c.embedding <=> %s::vector) AS similarity,
+                    f.rrf_score,
+                    f.match_type
+                FROM fused f
+                JOIN document_chunks c ON c.id = f.chunk_id
                 JOIN documents d ON d.id = c.document_id
-                ORDER BY c.embedding <=> %s::vector
+                ORDER BY f.rrf_score DESC
                 LIMIT %s;
                 """,
-                (query_vector, query_vector, top_k),
+                (
+                    query_vector,
+                    query_vector,
+                    question,
+                    question,
+                    rrf_k,
+                    rrf_k,
+                    query_vector,
+                    top_k,
+                ),
             )
             rows = cur.fetchall()
 
@@ -34,10 +79,12 @@ def search_similar_chunks(question: str, top_k: int = 4) -> list[dict]:
             "page_number": r[1],
             "content": r[2],
             "similarity": float(r[3]),
+            "rrf_score": float(r[4]),
+            "match_type": r[5],
         }
         for r in rows
     ]
-
+    
 def query_archive(question: str, top_k: int = 4) -> dict:
     """Ejecuta el flujo RAG completo y devuelve respuesta + fuentes estructuradas."""
     chunks = search_similar_chunks(question, top_k=top_k)
@@ -88,8 +135,7 @@ def ask_archive(question: str, top_k: int = 4) -> None:
     if result["sources"]:
         print("\n=== FUENTES CONSULTADAS (Top-K) ===")
         for ch in result["sources"]:
-            print(f"  - {ch['filename']} (Pág. {ch['page_number']}) | Similitud: {ch['similarity']:.3f}")
-
+            print(f"  - {ch['filename']} (Pág. {ch['page_number']}) | Tipo: {ch['match_type']} | RRF: {ch['rrf_score']:.4f} | Sim: {ch['similarity']:.3f}")
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         print('Uso: python -m src.rag.query "Tu pregunta aquí"')

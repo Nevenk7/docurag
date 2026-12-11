@@ -42,8 +42,20 @@ def init_db():
                 ON document_chunks
                 USING hnsw (embedding vector_cosine_ops);
             """)
+            # Columna generada para búsqueda léxica en español (Full-Text Search)
+            cur.execute("""
+                ALTER TABLE document_chunks
+                ADD COLUMN IF NOT EXISTS tsv tsvector
+                GENERATED ALWAYS AS (to_tsvector('spanish', content)) STORED;
+            """)
+            # Índice GIN para acelerar búsquedas exactas de palabras clave y folios
+            cur.execute("""
+                CREATE INDEX IF NOT EXISTS idx_chunks_tsv
+                ON document_chunks
+                USING GIN (tsv);
+            """)
         conn.commit()
-    print("Base de datos inicializada correctamente (tablas e índice HNSW listos).")
+    print("Base de datos inicializada correctamente (tablas, HNSW y GIN listos).")
 
 if __name__ == "__main__":
     init_db()

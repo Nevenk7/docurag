@@ -60,10 +60,11 @@ for msg in st.session_state.messages:
                 for src in msg["sources"]:
                     st.markdown(
                         f"**{src['filename']} — Pág. {src['page_number']}** "
-                        f"(Similitud: `{src['similarity']:.3f}`)"
+                        f"| Modo: `{src.get('match_type', 'semántico')}` "
+                        f"| RRF: `{src.get('rrf_score', 0):.4f}` "
+                        f"| Similitud: `{src['similarity']:.3f}`"
                     )
-                    st.caption(src["content"])
-
+                    
 if prompt := st.chat_input("Haz una pregunta sobre tus documentos..."):
     st.session_state.messages.append({"role": "user", "content": prompt})
     with st.chat_message("user"):
