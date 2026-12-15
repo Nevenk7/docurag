@@ -1,0 +1,11 @@
+[workspaces]
+# Carpetas autorizadas (puedes agregar rutas absolutas como "~/Documents/tesis")
+paths = [
+    "data/raw",
+]
+
+# Extensiones compatibles para ingesta automática
+supported_extensions = [".pdf", ".md", ".txt"]
+
+# Carpetas que siempre se ignoran al escanear
+ignore_dirs = [".git", ".venv", "node_modules", "__pycache__"]
