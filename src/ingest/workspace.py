@@ -5,11 +5,13 @@ from src.ingest.pdf_loader import get_file_hash
 
 CONFIG_PATH = Path("docurag.toml")
 
+
 def load_workspace_config() -> dict:
     if not CONFIG_PATH.exists():
         raise FileNotFoundError("No se encontró docurag.toml en la raíz del proyecto.")
     with open(CONFIG_PATH, "rb") as f:
         return tomllib.load(f)["workspaces"]
+
 
 def infer_collection(file_path: Path, base_paths: list[Path] | None = None) -> str:
     """Devuelve el nombre de la subcarpeta inmediata dentro del workspace, o 'general'."""
@@ -26,12 +28,14 @@ def infer_collection(file_path: Path, base_paths: list[Path] | None = None) -> s
             continue
     return "general"
 
+
 def get_indexed_docs() -> dict[str, tuple[int, str]]:
     """Devuelve un mapa {file_hash: (document_id, collection)}."""
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT file_hash, id, collection FROM documents;")
             return {row[0]: (row[1], row[2]) for row in cur.fetchall()}
+
 
 def scan_workspaces() -> list[dict]:
     """Escanea las carpetas autorizadas, clasifica archivos y sincroniza colecciones."""
@@ -61,7 +65,6 @@ def scan_workspaces() -> list[dict]:
             doc_entry = indexed_docs.get(file_hash)
             doc_id = doc_entry[0] if doc_entry else None
 
-            # Si el archivo ya estaba indexado pero cambió de carpeta, actualizamos su colección
             if doc_entry and doc_entry[1] != collection:
                 updates.append((collection, doc_id))
 
@@ -82,3 +85,25 @@ def scan_workspaces() -> list[dict]:
             conn.commit()
 
     return sorted(discovered, key=lambda x: (x["collection"].lower(), x["status"], x["name"].lower()))
+
+
+def prune_orphans() -> list[str]:
+    """Elimina de PostgreSQL los documentos que ya no existen en ningún workspace autorizado."""
+    current_files = scan_workspaces()
+    active_hashes = {f["hash"] for f in current_files}
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id, filename, file_hash FROM documents;")
+            db_docs = cur.fetchall()
+
+            orphans = [(doc_id, name) for doc_id, name, fhash in db_docs if fhash not in active_hashes]
+            if not orphans:
+                return []
+
+            orphan_ids = [doc_id for doc_id, _ in orphans]
+            cur.execute("DELETE FROM document_chunks WHERE document_id = ANY(%s);", (orphan_ids,))
+            cur.execute("DELETE FROM documents WHERE id = ANY(%s);", (orphan_ids,))
+        conn.commit()
+
+    return [name for _, name in orphans]

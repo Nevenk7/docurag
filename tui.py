@@ -10,6 +10,7 @@ from src.ingest.pipeline import ingest_file
 from src.ingest.watcher import WorkspaceWatcher
 from src.ingest.workspace import scan_workspaces
 from src.rag.query import query_archive
+from src.ingest.workspace import prune_orphans, scan_workspaces
 
 
 class DocuRAGTUI(App):
@@ -114,6 +115,7 @@ class DocuRAGTUI(App):
         Binding("r", "refresh_files", "Re-escanear"),
         Binding("c", "clear_chat", "Limpiar"),
         Binding("q", "quit", "Salir"),
+        Binding("d", "prune_orphans", "Purgar"),
     ]
 
     def __init__(self) -> None:
@@ -149,10 +151,11 @@ class DocuRAGTUI(App):
         chat_log.write("[bold #58A6FF]DocuRAG v2.0[/] [dim]· motor híbrido local-first listo.[/]")
         chat_log.write("[dim]'f' filtra archivo · 'g' filtra carpeta · 't' busca en todos.[/]")
 
-        self.watcher = WorkspaceWatcher(on_detect=self._on_watcher_event)
-        watched = self.watcher.start()
-        chat_log.write(f"[dim]Watcher activo en {len(watched)} workspace(s).[/]\n")
-
+        self.watcher = WorkspaceWatcher(
+            on_detect=self._on_watcher_event,
+            on_delete=self._on_watcher_delete,
+        )
+        
     def on_unmount(self) -> None:
         if self.watcher:
             self.watcher.stop()
@@ -160,6 +163,28 @@ class DocuRAGTUI(App):
     def _on_watcher_event(self, path: Path) -> None:
         self.call_from_thread(self.log_message, f"[cyan]↻ Detectado:[/] {path.name}")
         self.call_from_thread(self.run_ingest_worker, [{"path": path, "name": path.name}])
+
+    def _on_watcher_delete(self, path: Path) -> None:
+            self.call_from_thread(self.log_message, f"[yellow]✕ Eliminado de disco:[/] {path.name}")
+            self.call_from_thread(self.run_prune_worker)
+        
+    def action_prune_orphans(self) -> None:
+            self.run_prune_worker()
+        
+    @work(thread=True)
+    def run_prune_worker(self) -> None:
+        try:
+            removed = prune_orphans()
+            if removed:
+                self.call_from_thread(
+                    self.log_message,
+                    f"[yellow]✓ Purgados de PostgreSQL:[/] {', '.join(removed)}",
+                )
+            else:
+                self.call_from_thread(self.log_message, "[dim]Base de datos sincronizada (sin huérfanos).[/]")
+        except Exception as e:
+            self.call_from_thread(self.log_message, f"[red]Error al purgar:[/] {e}")
+        self.call_from_thread(self.refresh_table)    
 
     def _update_scope_title(self) -> None:
         if self.selected_doc_name:
