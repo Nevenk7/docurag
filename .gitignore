@@ -9,3 +9,4 @@ __pycache__/
 # Documentos de prueba (evita subir PDFs pesados o sensibles)
 data/raw/*
 !data/raw/.gitkeep
+.cache/

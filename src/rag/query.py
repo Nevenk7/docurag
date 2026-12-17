@@ -3,6 +3,7 @@ import sys
 from google import genai
 from src.db.database import get_connection
 from src.rag.embeddings import get_embedding
+from src.rag.reranker import rerank_chunks
 
 _client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
@@ -13,12 +14,15 @@ def search_similar_chunks(
     rrf_k: int = 60,
     document_id: int | None = None,
     collection: str | None = None,
+    use_rerank: bool = True,
 ) -> list[dict]:
     """
-    Búsqueda híbrida en PostgreSQL: combina similitud semántica (pgvector)
-    y búsqueda léxica exacta (tsvector + GIN) fusionadas con RRF.
+    Búsqueda híbrida en dos etapas:
+    1. Recuperación de candidatos en PostgreSQL (pgvector + FTS fusionados con RRF).
+    2. Reordenamiento opcional en CPU con cross-encoder local (FlashRank).
     """
     query_vector = get_embedding(question, task_type="RETRIEVAL_QUERY")
+    fetch_limit = max(top_k * 4, 16) if use_rerank else top_k
 
     with get_connection() as conn:
         with conn.cursor() as cur:
@@ -89,12 +93,12 @@ def search_similar_chunks(
                     rrf_k,
                     rrf_k,
                     query_vector,
-                    top_k,
+                    fetch_limit,
                 ),
             )
             rows = cur.fetchall()
 
-    return [
+    candidates = [
         {
             "filename": r[0],
             "page_number": r[1],
@@ -106,12 +110,18 @@ def search_similar_chunks(
         for r in rows
     ]
 
+    if use_rerank and candidates:
+        return rerank_chunks(question, candidates, top_k=top_k)
+
+    return candidates
+
 
 def query_archive(
     question: str,
     top_k: int = 4,
     document_id: int | None = None,
     collection: str | None = None,
+    use_rerank: bool = True,
 ) -> dict:
     """Ejecuta el flujo RAG completo y devuelve respuesta + fuentes estructuradas."""
     chunks = search_similar_chunks(
@@ -119,6 +129,7 @@ def query_archive(
         top_k=top_k,
         document_id=document_id,
         collection=collection,
+        use_rerank=use_rerank,
     )
 
     if not chunks:
@@ -168,9 +179,10 @@ def ask_archive(question: str, top_k: int = 4) -> None:
     if result["sources"]:
         print("\n=== FUENTES CONSULTADAS (Top-K) ===")
         for ch in result["sources"]:
+            rerank_info = f" | Rerank: {ch['rerank_score']:.3f}" if "rerank_score" in ch else ""
             print(
                 f"  - {ch['filename']} (Pág. {ch['page_number']}) "
-                f"| Tipo: {ch['match_type']} | RRF: {ch['rrf_score']:.4f} | Sim: {ch['similarity']:.3f}"
+                f"| Tipo: {ch['match_type']} | RRF: {ch['rrf_score']:.4f} | Sim: {ch['similarity']:.3f}{rerank_info}"
             )
 
 

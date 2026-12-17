@@ -1,0 +1,26 @@
+[
+  {
+    "question": "¿De qué trata el documento de Noche Mexicana?",
+    "expected_filename": "NOCHE MEXICANA 2026.pdf",
+    "expected_page": null,
+    "collection": null
+  },
+  {
+    "question": "¿Qué atajos de teclado o key binds aparecen documentados?",
+    "expected_filename": "Key Binds.pdf",
+    "expected_page": null,
+    "collection": null
+  },
+  {
+    "question": "¿Qué explica el estudio sobre la formación de hábitos?",
+    "expected_filename": "RESUMEN PDF ESTUDIO DE LOS HABITOS.pdf",
+    "expected_page": null,
+    "collection": null
+  },
+  {
+    "question": "¿Qué formatos o tipos de imágenes se mencionan?",
+    "expected_filename": "TIPOS DE IMAGENES.pdf",
+    "expected_page": null,
+    "collection": null
+  }
+]
