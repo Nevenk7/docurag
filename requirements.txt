@@ -86,3 +86,6 @@ websockets==17.4
 
 flashrank
 tokenizers<1.0.0
+
+flashrank
+tokenizers<1.0.0
