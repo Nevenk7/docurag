@@ -1,4 +1,5 @@
 import sys
+from src.ingest.workspace import infer_collection
 from pathlib import Path
 from src.db.database import get_connection
 from src.ingest.pdf_loader import extract_pdf_pages, get_file_hash
@@ -31,10 +32,12 @@ def ingest_file(file_path: str | Path) -> str:
             if not pages:
                 return f"Omitido (sin texto extraíble): {path.name}"
 
+            collection = infer_collection(path)
             cur.execute(
-                "INSERT INTO documents (filename, file_hash, total_pages) VALUES (%s, %s, %s) RETURNING id;",
-                (path.name, file_hash, len(pages)),
+                "INSERT INTO documents (filename, file_hash, total_pages, collection) VALUES (%s, %s, %s, %s) RETURNING id;",
+                (path.name, file_hash, len(pages), collection),
             )
+            
             doc_id = cur.fetchone()[0]
 
             total_chunks = 0

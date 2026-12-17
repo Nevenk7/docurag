@@ -6,11 +6,13 @@ from src.rag.embeddings import get_embedding
 
 _client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
+
 def search_similar_chunks(
     question: str,
     top_k: int = 4,
     rrf_k: int = 60,
     document_id: int | None = None,
+    collection: str | None = None,
 ) -> list[dict]:
     """
     Búsqueda híbrida en PostgreSQL: combina similitud semántica (pgvector)
@@ -24,22 +26,26 @@ def search_similar_chunks(
                 """
                 WITH semantic_search AS (
                     SELECT
-                        id,
-                        ROW_NUMBER() OVER (ORDER BY embedding <=> %s::vector) AS rank
-                    FROM document_chunks
-                    WHERE (%s::int IS NULL OR document_id = %s::int)
-                    ORDER BY embedding <=> %s::vector
+                        c.id,
+                        ROW_NUMBER() OVER (ORDER BY c.embedding <=> %s::vector) AS rank
+                    FROM document_chunks c
+                    JOIN documents d ON d.id = c.document_id
+                    WHERE (%s::int IS NULL OR c.document_id = %s::int)
+                      AND (%s::text IS NULL OR d.collection = %s::text)
+                    ORDER BY c.embedding <=> %s::vector
                     LIMIT 20
                 ),
                 keyword_search AS (
                     SELECT
-                        id,
+                        c.id,
                         ROW_NUMBER() OVER (
-                            ORDER BY ts_rank_cd(tsv, websearch_to_tsquery('spanish', %s)) DESC
+                            ORDER BY ts_rank_cd(c.tsv, websearch_to_tsquery('spanish', %s)) DESC
                         ) AS rank
-                    FROM document_chunks
-                    WHERE tsv @@ websearch_to_tsquery('spanish', %s)
-                      AND (%s::int IS NULL OR document_id = %s::int)
+                    FROM document_chunks c
+                    JOIN documents d ON d.id = c.document_id
+                    WHERE c.tsv @@ websearch_to_tsquery('spanish', %s)
+                      AND (%s::int IS NULL OR c.document_id = %s::int)
+                      AND (%s::text IS NULL OR d.collection = %s::text)
                     LIMIT 20
                 ),
                 fused AS (
@@ -71,11 +77,15 @@ def search_similar_chunks(
                     query_vector,
                     document_id,
                     document_id,
+                    collection,
+                    collection,
                     query_vector,
                     question,
                     question,
                     document_id,
                     document_id,
+                    collection,
+                    collection,
                     rrf_k,
                     rrf_k,
                     query_vector,
@@ -96,13 +106,20 @@ def search_similar_chunks(
         for r in rows
     ]
 
+
 def query_archive(
     question: str,
     top_k: int = 4,
     document_id: int | None = None,
+    collection: str | None = None,
 ) -> dict:
     """Ejecuta el flujo RAG completo y devuelve respuesta + fuentes estructuradas."""
-    chunks = search_similar_chunks(question, top_k=top_k, document_id=document_id)
+    chunks = search_similar_chunks(
+        question,
+        top_k=top_k,
+        document_id=document_id,
+        collection=collection,
+    )
 
     if not chunks:
         return {
@@ -141,6 +158,7 @@ PREGUNTA:
         "sources": chunks,
     }
 
+
 def ask_archive(question: str, top_k: int = 4) -> None:
     result = query_archive(question, top_k=top_k)
 
@@ -154,6 +172,7 @@ def ask_archive(question: str, top_k: int = 4) -> None:
                 f"  - {ch['filename']} (Pág. {ch['page_number']}) "
                 f"| Tipo: {ch['match_type']} | RRF: {ch['rrf_score']:.4f} | Sim: {ch['similarity']:.3f}"
             )
+
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
